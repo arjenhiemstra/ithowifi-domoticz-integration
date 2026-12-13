@@ -734,6 +734,12 @@ class IthoPlugin:
                 continue
             presets = remote_presets(r)
             key = (kind, index)
+            if key not in self.last_remote_preset:
+                # after a plugin restart: the selector still holds the preset from before
+                u = self._unit(devid, U_REMOTE_FAN)
+                current = self._selector_preset(devid, U_REMOTE_FAN, u.sValue) if u is not None and u.sValue else None
+                if current in ithoapi.PERSISTENT_PRESETS:
+                    self.last_remote_preset[key] = current
             if last in ithoapi.PERSISTENT_PRESETS:
                 self.last_remote_preset[key] = last
                 self._set_selector(devid, U_REMOTE_FAN, presets, last)
