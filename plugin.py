@@ -494,26 +494,46 @@ class IthoPlugin:
         except OSError as err:
             Domoticz.Error("Cannot write %s: %s" % (self.unit_map_file, err))
 
-    def _dynamic_units(self, devid, option_key, first, last):
-        """Dynamic units of a device: key -> {"unit", "type"}, from the map file, completed from the unit options."""
-        out = dict(self.unit_map.get(devid) or {})
-        dev = self._dev(devid)
-        if dev is not None:
+    def _overflow_devids(self, devid):
+        """Extra DeviceIDs that take status sensors when the first one is full (255 units each)."""
+        return [devid + "-" + c for c in "bcd"]
+
+    def _dynamic_units(self, devid, option_key, first, last, overflow=False):
+        """Dynamic units of a device: key -> {"dev", "unit", "type"}, from the map file, completed from the unit options."""
+        out = {}
+        for key, v in (self.unit_map.get(devid) or {}).items():
+            out[key] = {"dev": v.get("dev", devid), "unit": int(v["unit"]), "type": v.get("type", "Text")}
+        scan = [(devid, first, last)]
+        if overflow:
+            scan += [(d, 1, 254) for d in self._overflow_devids(devid)]
+        for dev_id, lo, hi in scan:
+            dev = self._dev(dev_id)
+            if dev is None:
+                continue
             for unit, u in dev.Units.items():
                 unit = int(unit)
-                if first <= unit <= last:
+                if lo <= unit <= hi:
                     opts = dict(u.Options or {})
                     key = opts.get(option_key)
                     if key and key not in out:
-                        out[key] = {"unit": unit, "type": opts.get("itho_type", "Text")}
-            # drop entries whose unit the user deleted in Domoticz
-            out = {k: v for k, v in out.items() if int(v["unit"]) in [int(x) for x in dev.Units]}
-        else:
-            out = {}
-        return out
+                        out[key] = {"dev": dev_id, "unit": unit, "type": opts.get("itho_type", "Text")}
+        # drop entries whose unit the user deleted in Domoticz
+        return {k: v for k, v in out.items() if self._unit(v["dev"], v["unit"]) is not None}
 
-    def _remember_unit(self, devid, key, unit, typename):
-        self.unit_map.setdefault(devid, {})[key] = {"unit": unit, "type": typename}
+    def _alloc_unit(self, devid, first, last, overflow=False):
+        """(DeviceID, unit) for a new dynamic unit, spilling over to the extra DeviceIDs when full."""
+        unit = self._free_unit(devid, first, last)
+        if unit is not None:
+            return devid, unit
+        if overflow:
+            for dev_id in self._overflow_devids(devid):
+                unit = self._free_unit(dev_id, 1, 254)
+                if unit is not None:
+                    return dev_id, unit
+        return None, None
+
+    def _remember_unit(self, devid, key, dev_id, unit, typename):
+        self.unit_map.setdefault(devid, {})[key] = {"dev": dev_id, "unit": unit, "type": typename}
         self._save_unit_map()
 
     # ---- fixed units of the add-on's device ----
@@ -589,14 +609,14 @@ class IthoPlugin:
 
     def _sync_status_units(self, devid, status, keys):
         """Create missing status sensors and write their values; mapping lives in the unit options."""
-        known = self._dynamic_units(devid, "itho_key", STATUS_UNIT_FIRST, STATUS_UNIT_LAST)
+        known = self._dynamic_units(devid, "itho_key", STATUS_UNIT_FIRST, STATUS_UNIT_LAST, overflow=True)
         for key in keys:
             value = status.get(key)
             if key not in known:
                 if value is None or value == "not available":
                     continue
                 typename, axis = classify(key, value)
-                unit = self._free_unit(devid, STATUS_UNIT_FIRST, STATUS_UNIT_LAST)
+                dev_id, unit = self._alloc_unit(devid, STATUS_UNIT_FIRST, STATUS_UNIT_LAST, overflow=True)
                 if unit is None:
                     Domoticz.Error("No free unit left on %s for %s" % (devid, key))
                     break
@@ -607,11 +627,11 @@ class IthoPlugin:
                 if typename == "Custom":
                     options["Custom"] = "1;" + (axis or "").replace("_", "/")
                 title, _unit = split_label(key)
-                self._ensure(devid, unit, title, store_type, options=options, used=0 if is_diagnostic(key) else 1,
+                self._ensure(dev_id, unit, title, store_type, options=options, used=0 if is_diagnostic(key) else 1,
                              description=key if key != title else "")
-                known[key] = {"unit": unit, "type": typename}
-                self._remember_unit(devid, key, unit, typename)
-            self._set_typed(devid, int(known[key]["unit"]), known[key]["type"], value)
+                known[key] = {"dev": dev_id, "unit": unit, "type": typename}
+                self._remember_unit(devid, key, dev_id, unit, typename)
+            self._set_typed(known[key]["dev"], known[key]["unit"], known[key]["type"], value)
 
     def _on_status(self, data):
         self.speed = data.get("speed") or {}
@@ -878,16 +898,16 @@ class IthoPlugin:
             if not label or s.get("current") is None:
                 continue
             if label not in known:
-                unit = self._free_unit(d, SETTING_UNIT_FIRST, SETTING_UNIT_LAST)
+                _dev, unit = self._alloc_unit(d, SETTING_UNIT_FIRST, SETTING_UNIT_LAST)
                 if unit is None:
                     Domoticz.Error("No free unit left for setting %s" % label)
                     break
                 title, _unit = split_label(label)
                 self._ensure(d, unit, "Setting " + title, "Set Point", options={"itho_setting": label, "itho_type": "Set Point"},
                              description="Itho setting %d: %s, range %s to %s" % (index, label, s.get("minimum"), s.get("maximum")))
-                known[label] = {"unit": unit, "type": "Set Point"}
-                self._remember_unit(d, label, unit, "Set Point")
-            self._set_typed(d, int(known[label]["unit"]), "Set Point", s.get("current"))
+                known[label] = {"dev": d, "unit": unit, "type": "Set Point"}
+                self._remember_unit(d, label, d, unit, "Set Point")
+            self._set_typed(d, known[label]["unit"], "Set Point", s.get("current"))
 
     def _setting_for_unit(self, unit):
         known = self._dynamic_units(self.prefix, "itho_setting", SETTING_UNIT_FIRST, SETTING_UNIT_LAST)
