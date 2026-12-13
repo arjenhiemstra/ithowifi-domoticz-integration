@@ -38,7 +38,7 @@ All devices sit under one hardware entry. They carry a `DeviceID` that starts wi
 
 ## Requirements
 
-- Domoticz 2023.1 or newer with the Python plugin system enabled (Python 3.8 or newer). Tested on Domoticz 2025.2.
+- Domoticz 2023.1 or newer with the Python plugin system enabled (Python 3.8 or newer). Tested on Domoticz 2026.4 and 2025.2.
 - NRG.Watch add-on firmware 3.0.0 or newer. Some devices need newer firmware, see above.
 - The add-on reachable on your local network.
 

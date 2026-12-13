@@ -54,6 +54,7 @@
     </params>
 </plugin>
 """
+import json
 import math
 import os
 import queue
@@ -186,6 +187,10 @@ class IthoPlugin:
         self.vremotes_available = True
         self.last_remote_preset = {}
         self.unsupported = set()
+        # dynamic units per device: {devid: {key: {"unit": n, "type": typename}}}, kept in a file next to
+        # the plugin because Domoticz rewrites the Options of custom sensors
+        self.unit_map = {}
+        self.unit_map_file = None
 
     # ---- Domoticz glue ----
 
@@ -197,6 +202,9 @@ class IthoPlugin:
         self.wpu_controls = Parameters["Mode5"] == "on"
         self.api = IthoApi(Parameters["Address"], Parameters["Port"] or 80, Parameters["Username"], Parameters["Password"])
         Domoticz.Heartbeat(5)
+        home = Parameters.get("HomeFolder") or os.path.dirname(os.path.abspath(__file__))
+        self.unit_map_file = os.path.join(home, "units_%s.json" % str(Parameters.get("HardwareID", "0")))
+        self._load_unit_map()
 
         try:
             self.info = self.api.get_deviceinfo()
@@ -459,24 +467,54 @@ class IthoPlugin:
 
     def _free_unit(self, devid, first, last):
         dev = self._dev(devid)
-        taken = set(dev.Units.keys()) if dev is not None else set()
+        taken = set()
+        if dev is not None:
+            for k in dev.Units:
+                try:
+                    taken.add(int(k))
+                except (TypeError, ValueError):
+                    pass
         for u in range(first, last + 1):
             if u not in taken:
                 return u
+        Domoticz.Debug("No free unit on %s: %d units in use" % (devid, len(taken)))
         return None
 
-    def _units_by_option(self, devid, option_key, first, last):
-        """Existing dynamic units of a device: option value -> unit number."""
-        out = {}
+    def _load_unit_map(self):
+        try:
+            with open(self.unit_map_file) as f:
+                self.unit_map = json.load(f)
+        except (OSError, ValueError):
+            self.unit_map = {}
+
+    def _save_unit_map(self):
+        try:
+            with open(self.unit_map_file, "w") as f:
+                json.dump(self.unit_map, f, indent=1, sort_keys=True)
+        except OSError as err:
+            Domoticz.Error("Cannot write %s: %s" % (self.unit_map_file, err))
+
+    def _dynamic_units(self, devid, option_key, first, last):
+        """Dynamic units of a device: key -> {"unit", "type"}, from the map file, completed from the unit options."""
+        out = dict(self.unit_map.get(devid) or {})
         dev = self._dev(devid)
-        if dev is None:
-            return out
-        for unit, u in dev.Units.items():
-            if first <= unit <= last:
-                key = (u.Options or {}).get(option_key)
-                if key:
-                    out[key] = unit
+        if dev is not None:
+            for unit, u in dev.Units.items():
+                unit = int(unit)
+                if first <= unit <= last:
+                    opts = dict(u.Options or {})
+                    key = opts.get(option_key)
+                    if key and key not in out:
+                        out[key] = {"unit": unit, "type": opts.get("itho_type", "Text")}
+            # drop entries whose unit the user deleted in Domoticz
+            out = {k: v for k, v in out.items() if int(v["unit"]) in [int(x) for x in dev.Units]}
+        else:
+            out = {}
         return out
+
+    def _remember_unit(self, devid, key, unit, typename):
+        self.unit_map.setdefault(devid, {})[key] = {"unit": unit, "type": typename}
+        self._save_unit_map()
 
     # ---- fixed units of the add-on's device ----
 
@@ -551,7 +589,7 @@ class IthoPlugin:
 
     def _sync_status_units(self, devid, status, keys):
         """Create missing status sensors and write their values; mapping lives in the unit options."""
-        known = self._units_by_option(devid, "itho_key", STATUS_UNIT_FIRST, STATUS_UNIT_LAST)
+        known = self._dynamic_units(devid, "itho_key", STATUS_UNIT_FIRST, STATUS_UNIT_LAST)
         for key in keys:
             value = status.get(key)
             if key not in known:
@@ -562,21 +600,18 @@ class IthoPlugin:
                 if unit is None:
                     Domoticz.Error("No free unit left on %s for %s" % (devid, key))
                     break
-                options = {"itho_key": key}
+                options = {"itho_key": key, "itho_type": typename}
                 store_type = typename
                 if typename in ("kWh", "Wh", "MWh"):
                     store_type = "kWh"
                 if typename == "Custom":
                     options["Custom"] = "1;" + (axis or "").replace("_", "/")
-                options["itho_type"] = typename
                 title, _unit = split_label(key)
                 self._ensure(devid, unit, title, store_type, options=options, used=0 if is_diagnostic(key) else 1,
                              description=key if key != title else "")
-                known[key] = unit
-            unit = known[key]
-            u = self._unit(devid, unit)
-            typename = (u.Options or {}).get("itho_type", "Text") if u is not None else "Text"
-            self._set_typed(devid, unit, typename, value)
+                known[key] = {"unit": unit, "type": typename}
+                self._remember_unit(devid, key, unit, typename)
+            self._set_typed(devid, int(known[key]["unit"]), known[key]["type"], value)
 
     def _on_status(self, data):
         self.speed = data.get("speed") or {}
@@ -837,7 +872,7 @@ class IthoPlugin:
     def _on_settings(self, data):
         self.settings = (data or {}).get("settings") or {}
         d = self.prefix
-        known = self._units_by_option(d, "itho_setting", SETTING_UNIT_FIRST, SETTING_UNIT_LAST)
+        known = self._dynamic_units(d, "itho_setting", SETTING_UNIT_FIRST, SETTING_UNIT_LAST)
         for index, s in self.settings.items():
             label = s.get("label")
             if not label or s.get("current") is None:
@@ -848,14 +883,15 @@ class IthoPlugin:
                     Domoticz.Error("No free unit left for setting %s" % label)
                     break
                 title, _unit = split_label(label)
-                self._ensure(d, unit, "Setting " + title, "Set Point", options={"itho_setting": label},
+                self._ensure(d, unit, "Setting " + title, "Set Point", options={"itho_setting": label, "itho_type": "Set Point"},
                              description="Itho setting %d: %s, range %s to %s" % (index, label, s.get("minimum"), s.get("maximum")))
-                known[label] = unit
-            self._set_typed(d, known[label], "Set Point", s.get("current"))
+                known[label] = {"unit": unit, "type": "Set Point"}
+                self._remember_unit(d, label, unit, "Set Point")
+            self._set_typed(d, int(known[label]["unit"]), "Set Point", s.get("current"))
 
     def _setting_for_unit(self, unit):
-        u = self._unit(self.prefix, unit)
-        label = (u.Options or {}).get("itho_setting") if u is not None else None
+        known = self._dynamic_units(self.prefix, "itho_setting", SETTING_UNIT_FIRST, SETTING_UNIT_LAST)
+        label = next((k for k, v in known.items() if int(v["unit"]) == unit), None)
         for index, s in self.settings.items():
             if s.get("label") == label:
                 return index, s
