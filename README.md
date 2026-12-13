@@ -72,6 +72,12 @@ Changing a parameter restarts the plugin. Devices stay; a status value that disa
 
 The plugin polls the add-on's REST API on a background thread: status and speed every 10 seconds, remotes every 30 seconds, device info every 5 minutes, and the heat pump faults, rooms, zones, kWh meters and settings on their own intervals. The requests run one at a time. Commands are sent at once when you operate a device in Domoticz.
 
+## Troubleshooting
+
+- **Nothing in the log**: a new hardware entry has its log level at 0. Set it to all (Setup > Hardware, edit the entry, log level) to see what the plugin reports, including errors.
+- **Cannot connect**: check the address and that Domoticz can reach the add-on; with API security enabled on the add-on, fill in the username and password.
+- **A sensor is missing**: the plugin creates a sensor when the add-on reports the value for the first time; some values exist only for specific unit types or firmware versions.
+
 ## Development
 
 `tests/run_offline.py` runs the plugin against a real add-on without Domoticz, with a small stand-in for the `DomoticzEx` module:
