@@ -370,6 +370,7 @@ class Poller(threading.Thread):
             t = self._tasks.get(name)
             if t:
                 t["interval"] = interval
+                t["next"] = min(t["next"], time.time() + interval)
 
     def enabled(self, name):
         with self._lock:
@@ -492,7 +493,7 @@ def classify(key, value):
             return ("Custom", label)
     if is_enum or _looks_boolean(value) or (value is not None and num(value) is None):
         return ("Text", "")
-    if key_lower in ("temp", "temperature"):
+    if key_lower in ("temp", "temperature") or key_lower.endswith((" temp", " setp", " temperature", " setpoint")):
         return ("Temperature", "°C")
     if key_lower in ("hum", "humidity"):
         return ("Humidity", "%")
