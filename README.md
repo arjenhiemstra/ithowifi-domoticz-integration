@@ -66,7 +66,7 @@ Update with `git pull` in the plugin folder and a Domoticz restart.
 | RF status source | Only for an add-on without a wired unit (RF standalone): the id (`50:05:C4`) or the name of the RF device whose status to show. |
 | Heat pump controls | `On` adds the experimental outside temperature and manual operation switches. |
 
-Changing a parameter restarts the plugin. Devices stay; a status value that disappears keeps its last reading. Devices you do not want can be deleted in Domoticz; the plugin creates a device again only when the add-on reports the value.
+Changing a parameter restarts the plugin. Devices stay; a status value that disappears keeps its last reading. Domoticz keeps the name a device got when it was created (a room or zone renamed on the add-on later keeps its old name in Domoticz), rename devices in Domoticz as you like. Devices you do not want can be deleted in Domoticz; the plugin creates a device again only when the add-on reports the value.
 
 ## How it works
 

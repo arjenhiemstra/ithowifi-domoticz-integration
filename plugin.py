@@ -398,9 +398,6 @@ class IthoPlugin:
             return
         svalue = "" if svalue is None else str(svalue)
         changed = force or u.nValue != nvalue or u.sValue != svalue
-        if name and u.Name != name:
-            u.Name = name
-            changed = True
         if options and dict(u.Options or {}) != options:
             u.Options = options
             changed = True
@@ -555,10 +552,9 @@ class IthoPlugin:
             levels = self._main_fan_levels()
             self._ensure(d, U_FAN, name, "Selector Switch", options=_selector_options(levels))
             u = self._unit(d, U_FAN)
-            if u is not None and ((u.Options or {}).get("LevelNames") != _selector_options(levels)["LevelNames"] or u.Name != name):
-                # the device type changed: new presets and name, state back to off
+            if u is not None and (u.Options or {}).get("LevelNames") != _selector_options(levels)["LevelNames"]:
+                # the device type changed: new presets, state back to off (Domoticz keeps the name)
                 u.Options = _selector_options(levels)
-                u.Name = name
                 u.nValue, u.sValue = 0, "0"
                 u.Update(Log=False)
             if not is_demandflow_device(self.devtype):
@@ -709,9 +705,6 @@ class IthoPlugin:
             if u is not None and (u.Options or {}).get("LevelNames") != opts["LevelNames"]:
                 u.Options = opts
                 u.Update(Log=False)
-            if u is not None and u.Name != name:
-                u.Name = name
-                u.Update(Log=False)
         self._refresh_remote_fans()
         for kind, index in parse_sensor_selection(Parameters["Mode3"], self.remotes, self.vremotes):
             r = self._remote(kind, index)
@@ -853,10 +846,7 @@ class IthoPlugin:
             rname = r.get("name") or ("Room " + letter)
             for _key, unit, label, typename in ROOM_UNITS:
                 name = "%s %s" % (rname, label.lower())
-                u = self._ensure(devid, unit, name, typename, description="Autotemp room %s (thermostat %s)" % (letter, r.get("n")))
-                if u is not None and u.Name != name:
-                    u.Name = name
-                    u.Update(Log=False)
+                self._ensure(devid, unit, name, typename, description="Autotemp room %s (thermostat %s)" % (letter, r.get("n")))
         self._update_rooms_values()
 
     def _update_rooms_values(self):
@@ -894,11 +884,8 @@ class IthoPlugin:
                     continue
                 name = "%s %s" % (zname, label.lower())
                 options = {"Custom": "1;" + spec[4]} if typename == "Custom" else None
-                u = self._ensure(devid, unit, name, typename, options=options,
-                                 description="DemandFlow zone %d (%s)" % (n, z.get("unit_name") or "zone"))
-                if u is not None and u.Name != name:
-                    u.Name = name
-                    u.Update(Log=False)
+                self._ensure(devid, unit, name, typename, options=options,
+                             description="DemandFlow zone %d (%s)" % (n, z.get("unit_name") or "zone"))
                 self._set_typed(devid, unit, typename, z.get(key))
 
     # ---- settings ----
