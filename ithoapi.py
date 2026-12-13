@@ -474,6 +474,8 @@ def classify(key, value):
     """
     title, unit = split_label(key)
     lower_title = title.lower()
+    if lower_title == "speed status":  # the 31DA fan speed in percent, not an enum
+        return ("Percentage", "%")
     is_enum = any(w in lower_title for w in _ENUM_KW)
     if unit:
         norm = _normalize_unit(unit)

@@ -555,8 +555,11 @@ class IthoPlugin:
             levels = self._main_fan_levels()
             self._ensure(d, U_FAN, name, "Selector Switch", options=_selector_options(levels))
             u = self._unit(d, U_FAN)
-            if u is not None and (u.Options or {}).get("LevelNames") != _selector_options(levels)["LevelNames"]:
+            if u is not None and ((u.Options or {}).get("LevelNames") != _selector_options(levels)["LevelNames"] or u.Name != name):
+                # the device type changed: new presets and name, state back to off
                 u.Options = _selector_options(levels)
+                u.Name = name
+                u.nValue, u.sValue = 0, "0"
                 u.Update(Log=False)
             if not is_demandflow_device(self.devtype):
                 self._ensure(d, U_FAN_SPEED, "Itho fan speed", "Dimmer")
@@ -648,9 +651,14 @@ class IthoPlugin:
                 pct = self._fan_percentage()
                 if pct is not None:
                     self._set(d, U_FAN_SPEED, 0 if pct == 0 else (1 if pct >= 100 else 2), str(pct))
+                # the add-on's own timer (PWM path) or the timer the unit reports in its status
                 ms = self.speed.get("timer_remaining_ms")
-                if ms is not None:
-                    self._set(d, U_TIMER_REMAINING, 0, "%.1f" % (float(ms) / 60000.0))
+                minutes = float(ms) / 60000.0 if ms is not None else None
+                unit_minutes = remaining_timer_minutes(self.status)
+                if unit_minutes is not None and (minutes is None or unit_minutes > minutes):
+                    minutes = unit_minutes
+                if minutes is not None:
+                    self._set(d, U_TIMER_REMAINING, 0, "%.1f" % minutes)
         if is_heatpump_device(self.devtype):
             mode = ithoapi.wpu_mode(self.status)
             if mode is not None:
